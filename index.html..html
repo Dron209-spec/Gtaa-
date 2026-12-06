@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>VICE CITY STORIES — Open World</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#101820;font-family:Arial,sans-serif;touch-action:none}
+canvas{display:block;width:100vw;height:100dvh;background:#6c8c79}
+#hud{position:fixed;inset:0;pointer-events:none;color:white;text-shadow:0 2px 3px #000}
+#brand{position:absolute;top:14px;left:14px;font-weight:900;font-size:18px;letter-spacing:1.5px;color:#ffcf70}
+#sub{font-size:9px;letter-spacing:3px;color:#d9e7dc;margin-top:3px}
+#stats{position:absolute;top:14px;right:14px;text-align:right;font-size:12px;line-height:1.7}
+#mission{position:absolute;top:76px;left:14px;background:#10221dcc;border:1px solid #ffffff35;border-radius:10px;padding:8px 11px;font-size:11px;max-width:210px}
+#help{position:absolute;bottom:15px;left:50%;transform:translateX(-50%);font-size:10px;color:#e4e9e4;white-space:nowrap;opacity:.8}
+#controls{position:fixed;inset:0;pointer-events:none}
+#stick{position:absolute;left:22px;bottom:30px;width:126px;height:126px;border-radius:50%;background:#ffffff18;border:2px solid #ffffff45;pointer-events:auto;touch-action:none}
+#nub{position:absolute;width:52px;height:52px;border-radius:50%;left:35px;top:35px;background:#ffffff65;border:2px solid #fff9}
+#actions{position:absolute;right:18px;bottom:28px;display:grid;grid-template-columns:66px 66px;gap:10px;pointer-events:auto}
+button{border:1px solid #ffffff70;background:#172b30c9;color:white;border-radius:50%;width:66px;height:66px;font-weight:800;font-size:10px;touch-action:none;box-shadow:0 4px 12px #0006}
+button:active{background:#d18b45}
+#toast{position:absolute;left:50%;top:46%;transform:translate(-50%,-50%);font-size:14px;font-weight:bold;background:#111d;padding:12px 18px;border-radius:12px;opacity:0;transition:opacity .2s}
+#start{position:fixed;inset:0;background:linear-gradient(#132a31dd,#101820ee);display:flex;align-items:center;justify-content:center;color:white;z-index:5;padding:28px}
+.panel{max-width:360px;text-align:center}.panel h1{font-size:29px;line-height:1.05;color:#ffcb72;margin:0 0 8px}.panel p{font-size:13px;line-height:1.5;color:#d5e0dc}.panel button{width:auto;height:auto;border-radius:12px;padding:15px 28px;font-size:13px;background:#d18b45;color:#1c211d;border:0;margin-top:10px}
+@media(min-width:700px){#stick{width:140px;height:140px}#nub{left:42px;top:42px}}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud">
+ <div id="brand">SUNSET STATE<div id="sub">OPEN WORLD • 1990s EDITION</div></div>
+ <div id="stats">CASH <b id="cash">$250</b><br>AREA <b id="area">DOWNTOWN</b></div>
+ <div id="mission">ЗАДАНИЕ: Найди золотой маркер и забери посылку.</div>
+ <div id="help">ДЖОЙСТИК — движение · КНОПКА — действие</div>
+ <div id="toast"></div>
+</div>
+<div id="controls">
+ <div id="stick"><div id="nub"></div></div>
+ <div id="actions"><button id="act">ДЕЙСТВИЕ</button><button id="run">БЕГ</button></div>
+</div>
+<div id="start"><div class="panel"><h1>SUNSET<br>STATE</h1><p>Небольшой открытый мир в духе классических криминальных игр 90-х. Гуляй по городу, садись в машины, исследуй районы и выполняй задания.</p><p>Игра работает прямо в браузере и не требует интернета.</p><button id="play">НАЧАТЬ ИГРУ</button></div></div>
+<script>
+(()=> {
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+let W=0,H=0,dpr=1;
+function resize(){dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;canvas.width=W*dpr;canvas.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0)}
+addEventListener('resize',resize);resize();
+const world={w:2200,h:2200,blocks:[],cars:[],trees:[],mission:{x:1740,y:390,done:false}};
+const roads=[430,1080,1730];
+for(let y=0;y<3;y++)for(let x=0;x<3;x++){
+ let bx=roads[x]+75,by=roads[y]+75;
+ for(let k=0;k<4;k++){
+  let bw=90+(k%2)*45,bh=85+((k+1)%2)*50;
+  world.blocks.push({x:bx+(k%2)*160,y:by+Math.floor(k/2)*145,w:bw,h:bh,c:['#b8a27e','#9d8e78','#c2b28d','#8e9b91'][((x+y+k)%4)],roof:['#776e62','#8b7967','#777b70'][k%3]});
+ }
+}
+for(let i=0;i<65;i++){world.trees.push({x:100+((i*317)%2000),y:100+((i*571)%2000),r:10+(i%5)*2})}
+const carColors=['#c84d43','#e4c34e','#427f9b','#d7d4c8','#5a9a62','#9a6bb0'];
+for(let i=0;i<15;i++)world.cars.push({x:300+(i*137)%1650,y:430+Math.floor(i/5)*650+(i%3)*16,a:(i%2?0:Math.PI/2),color:carColors[i%carColors.length],used:false});
+const player={x:250,y:250,a:0,v:0,car:null};
+let cam={x:0,y:0},cash=250,run=false,stick={x:0,y:0,active:false},last=0,toastTimer=0;
+function say(t){const e=document.getElementById('toast');e.textContent=t;e.style.opacity=1;toastTimer=2}
+function clamp(v,a,b){return Math.max(a,Math.min(b,v))}
+function roundRect(x,y,w,h,r){ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fill()}
+function drawRoads(){
+ ctx.fillStyle='#77916f';ctx.fillRect(0,0,world.w,world.h);
+ // blocks of asphalt
+ for(let y of roads){ctx.fillStyle='#454b4d';ctx.fillRect(0,y-58,world.w,116);ctx.fillStyle='#c9c1a7';ctx.fillRect(0,y-64,world.w,6);ctx.fillRect(0,y+58,world.w,6);
+ ctx.strokeStyle='#d5c58b';ctx.lineWidth=2;ctx.setLineDash([24,22]);ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(world.w,y);ctx.stroke();ctx.setLineDash([])}
+ for(let x of roads){ctx.fillStyle='#454b4d';ctx.fillRect(x-58,0,116,world.h);ctx.fillStyle='#c9c1a7';ctx.fillRect(x-64,0,6,world.h);ctx.fillRect(x+58,0,6,world.h);
+ ctx.strokeStyle='#d5c58b';ctx.lineWidth=2;ctx.setLineDash([24,22]);ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,world.h);ctx.stroke();ctx.setLineDash([])}
+}
+function drawBuilding(b){
+ ctx.fillStyle='#0004';roundRect(b.x+9,b.y+12,b.w,b.h,5);
+ ctx.fillStyle='#4e514a';ctx.fillRect(b.x-5,b.y-5,b.w+10,b.h+10);
+ ctx.fillStyle=b.c;ctx.fillRect(b.x,b.y,b.w,b.h);
+ ctx.fillStyle=b.roof;ctx.fillRect(b.x+8,b.y+8,b.w-16,b.h-16);
+ ctx.fillStyle='#d9c8a4';for(let x=b.x+15;x<b.x+b.w-10;x+=25){ctx.fillRect(x,b.y+3,10,5);ctx.fillRect(x,b.y+b.h-8,10,5)}
+ ctx.fillStyle='#e2d5b6';ctx.fillRect(b.x+b.w/2-9,b.y+b.h/2-7,18,14);
+}
+function drawTree(t){ctx.fillStyle='#0003';ctx.beginPath();ctx.ellipse(t.x+5,t.y+7,t.r*1.1,t.r*.7,0,0,Math.PI*2);ctx.fill();ctx.fillStyle='#6b4932';ctx.fillRect(t.x-3,t.y-3,6,13);ctx.fillStyle='#285b43';ctx.beginPath();ctx.arc(t.x,t.y-5,t.r,0,Math.PI*2);ctx.fill();ctx.fillStyle='#39734d';ctx.beginPath();ctx.arc(t.x-4,t.y-9,t.r*.62,0,Math.PI*2);ctx.fill()}
+function drawCar(c){
+ ctx.save();ctx.translate(c.x,c.y);ctx.rotate(c.a);
+ ctx.fillStyle='#0005';roundRect(-20,-10,44,25,6);
+ ctx.fillStyle=c.color;roundRect(-22,-13,44,26,6);
+ ctx.fillStyle='#283c45';roundRect(-11,-10,22,20,4);
+ ctx.fillStyle='#a8c3c4';ctx.fillRect(-8,-9,16,5);ctx.fillRect(-8,4,16,5);
+ ctx.fillStyle='#f6e5a5';ctx.fillRect(17,-9,4,5);ctx.fillRect(17,4,4,5);
+ ctx.fillStyle='#272727';ctx.fillRect(-14,-16,8,4);ctx.fillRect(8,-16,8,4);ctx.fillRect(-14,12,8,4);ctx.fillRect(8,12,8,4);
+ ctx.restore();
+}
+function drawPlayer(){
+ ctx.save();ctx.translate(player.x,player.y);ctx.rotate(player.a);
+ ctx.fillStyle='#0005';ctx.beginPath();ctx.ellipse(3,7,10,6,0,0,Math.PI*2);ctx.fill();
+ ctx.fillStyle='#d9a06b';ctx.beginPath();ctx.arc(0,-7,6,0,Math.PI*2);ctx.fill();
+ ctx.fillStyle='#263f55';roundRect(-7,-2,14,17,4);
+ ctx.fillStyle='#d7d0bc';ctx.fillRect(-7,10,5,7);ctx.fillRect(2,10,5,7);
+ ctx.restore();
+}
+function draw(){
+ ctx.clearRect(0,0,W,H);const scale=Math.min(W/430,H/760);const viewW=W/scale,viewH=H/scale;
+ cam.x=clamp(player.x-viewW/2,0,world.w-viewW);cam.y=clamp(player.y-viewH/2,0,world.h-viewH);
+ ctx.save();ctx.scale(scale,scale);ctx.translate(-cam.x,-cam.y);
+ drawRoads();
+ world.trees.forEach(drawTree);world.blocks.forEach(drawBuilding);
+ world.cars.forEach(drawCar);
+ if(!world.mission.done){ctx.fillStyle='#f4c34e55';ctx.beginPath();ctx.arc(world.mission.x,world.mission.y,28+Math.sin(Date.now()/220)*5,0,Math.PI*2);ctx.fill();ctx.fillStyle='#ffd35b';ctx.beginPath();ctx.arc(world.mission.x,world.mission.y,8,0,Math.PI*2);ctx.fill()}
+ if(player.car){drawCar({x:player.x,y:player.y,a:player.a,color:player.car.color})}else drawPlayer();
+ ctx.restore();
+ // subtle vignette
+ const g=ctx.createRadialGradient(W/2,H/2,Math.min(W,H)*.2,W/2,H/2,Math.max(W,H)*.72);g.addColorStop(0,'#0000');g.addColorStop(1,'#07131c55');ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+}
+function update(dt){
+ let dx=stick.x,dy=stick.y,mag=Math.hypot(dx,dy);if(mag>.12){dx/=Math.max(1,mag);dy/=Math.max(1,mag)}
+ if(player.car){
+  if(mag>.12){player.car.a+=dx*dt*2.5;player.car.speed=clamp((player.car.speed||0)+(-dy)*dt*210,-85,230)}else player.car.speed*=.96;
+  player.x+=Math.cos(player.car.a)*player.car.speed*dt;player.y+=Math.sin(player.car.a)*player.car.speed*dt;player.a=player.car.a;
+  player.x=clamp(player.x,30,world.w-30);player.y=clamp(player.y,30,world.h-30);
+  player.car.x=player.x;player.car.y=player.y;player.car.a=player.a;
+ }else if(mag>.12){
+  const speed=run?210:125;player.x=clamp(player.x+dx*speed*dt,20,world.w-20);player.y=clamp(player.y+dy*speed*dt,20,world.h-20);player.a=Math.atan2(dy,dx);
+ }
+ document.getElementById('cash').textContent='$'+cash;
+ const area=player.y<700?'NORTH BEACH':player.y<1400?'DOWNTOWN':'SOUTH SIDE';document.getElementById('area').textContent=area;
+ if(!world.mission.done&&Math.hypot(player.x-world.mission.x,player.y-world.mission.y)<34){world.mission.done=true;cash+=500;document.getElementById('mission').textContent='ЗАДАНИЕ ВЫПОЛНЕНО: +$500. Исследуй город!';say('ПОСЫЛКА ДОСТАВЛЕНА  +$500')}
+ if(toastTimer>0){toastTimer-=dt;if(toastTimer<=0)document.getElementById('toast').style.opacity=0}
+}
+function frame(t){let dt=Math.min((t-last)/1000||0,.04);last=t;update(dt);draw();requestAnimationFrame(frame)}
+requestAnimationFrame(frame);
+function action(){
+ if(player.car){player.car=null;say('Ты вышел из машины');return}
+ let near=null,dist=1e9;for(const c of world.cars){let d=Math.hypot(c.x-player.x,c.y-player.y);if(d<dist){dist=d;near=c}}
+ if(near&&dist<58){player.car=near;player.car.speed=0;player.x=near.x;player.y=near.y;player.a=near.a;say('Ты сел в машину');}
+ else say('Подойди ближе к машине');
+}
+document.getElementById('act').addEventListener('pointerdown',e=>{e.preventDefault();action()});
+document.getElementById('run').addEventListener('pointerdown',e=>{e.preventDefault();run=true});
+['pointerup','pointercancel','pointerleave'].forEach(ev=>document.getElementById('run').addEventListener(ev,()=>run=false));
+document.getElementById('play').onclick=()=>document.getElementById('start').style.display='none';
+const stickEl=document.getElementById('stick'),nub=document.getElementById('nub');let pid=null;
+function setStick(e){const r=stickEl.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2;let x=e.clientX-cx,y=e.clientY-cy,l=Math.hypot(x,y),max=r.width*.34;if(l>max){x=x/l*max;y=y/l*max}stick.x=x/max;stick.y=y/max;nub.style.transform=`translate(${x}px,${y}px)`}
+stickEl.addEventListener('pointerdown',e=>{pid=e.pointerId;stickEl.setPointerCapture(pid);stick.active=true;setStick(e)});
+stickEl.addEventListener('pointermove',e=>{if(pid===e.pointerId)setStick(e)});
+function release(e){if(pid===e.pointerId){pid=null;stick.x=0;stick.y=0;nub.style.transform='translate(0,0)'}}
+stickEl.addEventListener('pointerup',release);stickEl.addEventListener('pointercancel',release);
+addEventListener('keydown',e=>{if(e.key==='e')action();if(e.key==='Shift')run=true; if(e.key==='ArrowUp'||e.key==='w')stick.y=-1;if(e.key==='ArrowDown'||e.key==='s')stick.y=1;if(e.key==='ArrowLeft'||e.key==='a')stick.x=-1;if(e.key==='ArrowRight'||e.key==='d')stick.x=1});
+addEventListener('keyup',e=>{if(e.key==='Shift')run=false;if(['ArrowUp','ArrowDown','w','s'].includes(e.key))stick.y=0;if(['ArrowLeft','ArrowRight','a','d'].includes(e.key))stick.x=0});
+})();
+</script>
+</body></html>
